@@ -83,9 +83,19 @@ pc_f_stats <- apply(pca_data$scores[, seq_len(DISC_PCS), drop = FALSE], 2, funct
 })
 
 # The n PCs used as map axes: PC1..PCn, or the n PCs with the highest F-statistic
-top_pcs <- function(mode, n) {
-  if (mode == "variance") seq_len(n) else order(pc_f_stats, decreasing = TRUE)[seq_len(n)]
-}
+# Two-sample |t|-statistic (Welch) per PC for each category vs. all other shoes
+pc_t_stats <- sapply(category_levels, function(cat_name) {
+  is_cat <- shoes_meta$category == cat_name
+  apply(pca_data$scores[, seq_len(DISC_PCS), drop = FALSE], 2, function(s) {
+    abs(t.test(s[is_cat], s[!is_cat])$statistic)
+  })
+})
+
+# Each category's top 2 PCs by |t| (one column per category)
+best_t_pcs <- sapply(category_levels, function(cat_name) {
+  order(pc_t_stats[, cat_name], decreasing = TRUE)[1:2]
+})
+
 # Leave-one-out accuracy: each catalogue shoe is classified by its 5 nearest
 # other shoes, for every K from 1 to K_MAX.
 compute_loo_accuracy <- function() {
@@ -308,7 +318,8 @@ ui <- page_navbar(
         fillable = FALSE,
         sidebar = sidebar(
           title = "PCA Controls", width = 300,
-          numericInput("cat_id", "Catalogue ID",
+          numericInput("cat_id",
+                       sprintf("Catalogue ID (%d–%d)", min(shoes_meta$id), max(shoes_meta$id)),
                        value = shoes_meta$id[1],
                        min = min(shoes_meta$id), max = max(shoes_meta$id), step = 1),
           sliderInput("K", "Number of Principal Components (K)",
@@ -339,12 +350,17 @@ ui <- page_navbar(
                 card(card_header("Best Match"), plotOutput("best_match", height = "260px")),
                 card(card_header("Top 5 Similar Shoes"), tableOutput("top5"), uiOutput("vote_breakdown"))
               ),
+              h4("Top 5 Nearest Neighbors"),
+              plotOutput("top5_gallery", height = "260px"),
+              p(class = "shoe-caption",
+                "Distance = Euclidean distance to the selected shoe using its first K PC scores (smaller = more similar)."),
               tags$details(
                 class = "d1-method-details",
                 tags$summary("How are the distance and the predicted category decided?"),
                 p(strong("1. Distance: "),
                   "Every shoe is turned into K numbers (its PC scores). The distance between the selected shoe (q) and a catalogue shoe (s) is the straight-line (Euclidean) distance between their K scores:"),
-                p(HTML("Distance = &radic;[ (q<sub>1</sub> &minus; s<sub>1</sub>)&sup2; + (q<sub>2</sub> &minus; s<sub>2</sub>)&sup2; + &hellip; + (q<sub>K</sub> &minus; s<sub>K</sub>)&sup2; ]")),
+                img(src = "distance.jpg", alt = "Euclidean distance formula",
+                    style = "max-width: 100%; height: auto; display: block; margin: 8px 0;"),
                 p("A smaller distance means a more similar shoe. The selected shoe itself is left out, so it cannot match itself. Because only the first K scores are used, the distances and even the ranking can change when you move the K slider."),
                 p(strong("2. Majority vote: "),
                   "The 5 nearest shoes each vote for their own category, and the category with the most votes is the prediction."),
@@ -372,6 +388,17 @@ ui <- page_navbar(
                 card(card_header("Average Shoe"), plotOutput("average_shoe", height = "220px")),
                 card(card_header("PCA Reconstruction"), plotOutput("reconstructed_shoe", height = "220px"))
               ),
+              div(
+                class = "d1-method-grid",
+                div(strong("Selected Shoe"),
+                    p("The chosen catalogue photo, stored as a 64 × 64 grayscale image: 4,096 numbers from 0 (black) to 255 (white). This shoe itself is excluded from the search results.")),
+                div(strong("Average Shoe"),
+                    p("The pixel-by-pixel average of all catalogue photos. Sharp areas are where most shoes look alike; blurry areas are where they differ. Every shoe is described by how it differs from this image.")),
+                div(strong("PCA Reconstruction"),
+                    p(HTML("The selected shoe rebuilt from only K numbers: Average + score<sub>1</sub> × PC<sub>1</sub> + … + score<sub>K</sub> × PC<sub>K</sub>. Fine details are lost when K is small.")),
+                    p(strong(textOutput("recon_caption", inline = TRUE))),
+                    p("Shoe Search measures distances using these same K numbers, so details missing here are also ignored by the search."))
+              ),
               tags$details(
                 class = "d1-method-details",
                 tags$summary("What do these three images show?"),
@@ -384,25 +411,12 @@ ui <- page_navbar(
                           "From the whole catalogue, PCA has learned the most common patterns of difference between shoes (the principal components). Each PC score says how strongly one of these patterns appears in this shoe, so K numbers replace 4,096 pixels."),
                   tags$li(strong("Average + those K numbers: "),
                           "Starting from the Average Shoe and adding each pattern in the amount given by its score rebuilds the shoe. The closer the Reconstruction looks to the original, the better the K numbers describe the shoe.")
-                ),
-                div(
-                  class = "d1-method-grid",
-                  div(strong("Selected Shoe"),
-                      p("The chosen catalogue photo, stored as a 64 × 64 grayscale image: 4,096 numbers from 0 (black) to 255 (white). This shoe itself is excluded from the search results.")),
-                  div(strong("Average Shoe"),
-                      p("The pixel-by-pixel average of all catalogue photos. Sharp areas are where most shoes look alike; blurry areas are where they differ. Every shoe is described by how it differs from this image.")),
-                  div(strong("PCA Reconstruction"),
-                      p(HTML("The selected shoe rebuilt from only K numbers: Average + score<sub>1</sub> × PC<sub>1</sub> + … + score<sub>K</sub> × PC<sub>K</sub>. Fine details are lost when K is small.")),
-                      p(strong(textOutput("recon_caption", inline = TRUE))),
-                      p("Shoe Search measures distances using these same K numbers, so details missing here are also ignored by the search."))
                 )
               ),
-              h4("Top 5 Nearest Neighbors"),
-              plotOutput("top5_gallery", height = "260px"),
-              p(class = "shoe-caption",
-                "Distance = Euclidean distance to the selected shoe using its first K PC scores (smaller = more similar).")
             )
           ),
+          #Step 5의 plotOutput -> plotlyOutput
+          # ------------------------------------------------------------
           nav_panel(
             "Explain PCA",
             card(
@@ -425,133 +439,166 @@ ui <- page_navbar(
                     "Choose K: enough PCs to tell categories apart, without keeping unnecessary detail.")
               )
             ),
-            layout_columns(
-              col_widths = c(6, 6),
-              card(
-                card_header("Step 1 | Average shoe"),
-                p("The mean image of all catalogue photos (x-bar)."),
-                plotOutput("pca_step1", height = "250px")
+            navset_pill(
+              id = "explain_steps",
+              nav_panel("Steps 1–2",
+                        layout_columns(
+                          col_widths = c(6, 6),
+                          card(
+                            card_header("Step 1 | Average shoe"),
+                            p("The mean image of all catalogue photos (x-bar)."),
+                            plotOutput("pca_step1", height = "250px")
+                          ),
+                          card(
+                            card_header("Step 2 | Photo minus average"),
+                            p("Blue indicates darker than the average shoe (lower pixel value); red indicates brighter than the average shoe (higher pixel value)."),
+                            plotOutput("pca_step2", height = "250px")
+                          )
+                        )
               ),
-              card(
-                card_header("Step 2 | Photo minus average"),
-                p("Blue indicates darker than the average shoe (lower pixel value); red indicates brighter than the average shoe (higher pixel value)."),
-                plotOutput("pca_step2", height = "250px")
+              nav_panel("Step 3",
+                        card(
+                          card_header("Step 3 | PCA score map by category & discriminative PCs"),
+                          radioButtons(
+                            "score_map_mode", "Choose the 2 PCs to plot",
+                            choices = c("Most variance (PC1, PC2 for every category)" = "variance",
+                                        "Best PCs for each category (top 2 by |t|)" = "t_best"),
+                            selected = "variance", inline = TRUE
+                          ),
+                          p(class = "shoe-caption", textOutput("pc_disc_text")),
+                          tags$details(
+                            class = "d1-method-details",
+                            tags$summary("How to read this map"),
+                            tags$ul(
+                              tags$li(strong("One panel per category: "),
+                                      "every dot is one catalogue shoe, placed by its scores on 2 PCs. In each panel, that category is colored and all other shoes are gray. If the colored dots sit apart from the gray cloud, these 2 PCs separate that category well."),
+                              tags$li(strong("Black diamond: "), "the selected shoe. ",
+                                      strong("Red open circles: "), "its Top 5 matches from Shoe Search. Both appear in every panel, so you can compare the selected shoe with each category."),
+                              tags$li(strong("Why the Top 5 may not look closest here: "),
+                                      "the search measures distance with all K PCs, but each panel shows only 2 of them. Two shoes can overlap on these 2 axes and still differ on the others, or the reverse."),
+                              tags$li(strong("Overlap is not failure: "),
+                                      "each panel shows only 2 of the K PCs, so overlap here does not mean the search fails; the panel titles give the actual leave-one-out accuracy at the current K."),
+                              tags$li(
+                                strong("Axis options:"),
+                                tags$ul(
+                                  tags$li(strong("Most variance: "),
+                                          "every panel uses PC1 and PC2, the PCs that capture the most overall pixel variation, so the panels can be compared directly. Variation is not the same as category separation."),
+                                  tags$li(strong("Best PCs for each category: "),
+                                          "each panel uses the 2 PCs that best separate that category from all other shoes (highest |t|). The axes differ between panels, so read each panel on its own.")
+                                )
+                              ),
+                              tags$li(strong("Interaction: "),
+                                      "hover over a dot to see its ID and category. Drag to zoom into an area; double-click to zoom back out. Click a legend item to hide it.")
+                            )
+                          ),
+                          plotlyOutput("pca_step3", height = "720px"),
+                          checkboxInput("show_3d", "Also show a 3D map of PC1, PC2 and PC3", FALSE),
+                          conditionalPanel(
+                            "input.show_3d",
+                            p(class = "shoe-caption",
+                              "All categories together on PC1–PC3. Drag to rotate, scroll to zoom."),
+                            plotlyOutput("pca_step3_3d", height = "500px")
+                          ),
+                          hr(),
+                          h5("Category Separation Strength (PC1–PC10)"),
+                          p(class = "shoe-caption", "Hover over a bar to see its exact value."),
+                          h6("All categories at once: ANOVA F-statistic"),
+                          plotlyOutput("pc_f_plot", height = "300px"),
+                          h6("One category vs. all other shoes: |t|-statistic"),
+                          p(class = "shoe-caption",
+                            "Green bars are each category's top 2 PCs, the axes used by 'Best PCs for each category' above."),
+                          plotlyOutput("pc_t_plot", height = "480px"),
+                          tags$details(
+                            class = "d1-method-details",
+                            tags$summary("What do F and |t| mean?"),
+                            p(strong("Both ask the same question: "),
+                              "on this PC, do the shoes of a category sit in a different place from the other shoes?"),
+                            p(HTML("<b>Score</b> &asymp; (how far apart the group averages are) &divide; (how spread out the shoes are within each group)")),
+                            p("The score is high when the groups are far apart and each group is tightly packed, and low when the groups overlap."),
+                            p(strong("F (ANOVA, all categories at once): "),
+                              "compares all categories together. A high F means at least one category stands apart on this PC, but not which one."),
+                            p(strong("|t| (t-test, one category vs. the rest): "),
+                              "compares one category with all other shoes. A high |t| means this PC separates that category well. The sign is dropped because the direction of a PC is arbitrary."),
+                            p(strong("Why the map uses |t|: "),
+                              "F gives one ranking for all categories, so it keeps picking the most obvious differences (often PC1 and PC2). |t| gives each category its own ranking, so each panel can use the PCs that suit that category best.")
+                          ),
+                          p(class = "shoe-caption",
+                            strong("Why only PC1–PC10? "),
+                            "These are the 10 eigenshoes drawn in Step 4, so you can look up what each selected PC looks like. ",
+                            "Later PCs mostly describe fine details, and beyond the first few PCs the separation values are small and similar to one another.")
+                        )
+              ),
+              nav_panel("Step 4",
+                        card(
+                          card_header("Step 4 | First 10 eigenshoes"),
+                          p("Principal component loadings drawn as 64 x 64 images, with their individual explained variance."),
+                          div(
+                            class = "pca-color-legend",
+                            div(span(class = "pca-swatch", style = "background:#C64342;"),
+                                strong("Red (positive weight): "),
+                                "a shoe with a high score on this PC is brighter than the average shoe in these pixels."),
+                            div(span(class = "pca-swatch", style = "background:#245A9C;"),
+                                strong("Blue (negative weight): "),
+                                "a shoe with a high score on this PC is darker than the average shoe in these pixels."),
+                            div(span(class = "pca-swatch", style = "background:#FFFFFF;"),
+                                strong("White (near zero): "),
+                                "these pixels barely affect this PC.")
+                          ),
+                          p(class = "shoe-caption",
+                            "For a negative score the effect is reversed. The sign of a PC is arbitrary: what matters is that red and blue regions change in opposite directions, so each eigenshoe describes a contrast between them. Stronger colors mean a larger influence."),
+                          plotOutput("pca_step4", height = "440px")
+                        )
+              ),
+              nav_panel("Step 5",
+                        card(
+                          card_header("Step 5 | Query scores"),
+                          p("The first K PCA coordinates used to calculate nearest-neighbor distances. These K numbers are all that Shoe Search knows about the selected shoe."),
+                          tags$details(
+                            class = "d1-method-details",
+                            tags$summary("How to read this chart"),
+                            tags$ul(
+                              tags$li(strong("Score (number next to each bar): "),
+                                      "how strongly the eigenshoe pattern of that PC (Step 4) appears in this shoe. It measures how well the difference image in Step 2 lines up with that pattern. A score near 0 means the pattern barely matters for this shoe."),
+                              tags$li(strong("Bar color = sign of the score: "),
+                                      "red (positive) means the red areas of that eigenshoe are brighter and the blue areas darker than average; blue (negative) means the reverse."),
+                              tags$li(strong("Bar length = catalogue percentile: "),
+                                      "raw scores are not comparable across PCs (PC1 scores spread much wider than later PCs), so each score is compared with the catalogue. The centre line is 50% (a typical shoe); a bar reaching 95% means this shoe's score is higher than or equal to that of 95% of catalogue shoes on that PC.")
+                            )
+                          ),
+                          checkboxInput("score_show_all", "Show all K PCs (default: first 10)", FALSE),
+                          plotlyOutput("pca_step5_plot", height = "auto"),
+                          tags$details(
+                            class = "d1-method-details",
+                            tags$summary("Show the exact values as a table"),
+                            div(style = "overflow-x: auto;", tableOutput("pca_step5_table"))
+                          )
+                        )
+              ),
+              nav_panel("Step 6",
+                        card(
+                          card_header("Step 6 | Reconstruct using different K values"),
+                          p("Compare the same photo reconstructed using different numbers of components."),
+                          plotOutput("pca_step6", height = "300px")
+                        )
+              ),
+              nav_panel("Step 7",
+                        card(
+                          card_header("Step 7 | Choosing K: picture quality vs. classification accuracy"),
+                          p("There are two ways to judge K. ",
+                            strong("Picture quality"), " (left): how much of the pixel variation the first K PCs keep. ",
+                            strong("Classification accuracy"), " (right): how often the 5 nearest neighbors guess a shoe's category correctly. ",
+                            "A larger K always keeps more variation, but later PCs mostly add fine details, so accuracy can stop improving or even drop."),
+                          p("Each catalogue shoe is classified by its 5 nearest neighbors (leaving the shoe itself out) for every K from 1 to ", K_MAX, ". ",
+                            "This is computed once in advance and saved, because it takes a while."),
+                          layout_columns(
+                            col_widths = c(6, 6),
+                            plotOutput("var_plot", height = "400px"),
+                            plotOutput("acc_plot", height = "400px")
+                          ),
+                          textOutput("acc_text"),
+                          uiOutput("k_compare")
+                        )
               )
-            ),
-            card(
-              card_header("Step 3 | PCA score map by category & discriminative PCs"),
-              radioButtons(
-                "score_map_mode", "Choose the 2 PCs to plot",
-                choices = c("Most variance (PC1, PC2)" = "variance",
-                            "Best category separation (top 2 by ANOVA F-stat)" = "separation"),
-                selected = "variance", inline = TRUE
-              ),
-              p(class = "shoe-caption", textOutput("pc_disc_text")),
-              tags$details(
-                class = "d1-method-details",
-                tags$summary("How to read this map"),
-                tags$ul(
-                  tags$li(strong("One panel per category: "),
-                          "every dot is one catalogue shoe, placed by its scores on the 2 chosen PCs. In each panel, that category is colored and all other shoes are gray. If the colored dots sit apart from the gray cloud, these 2 PCs separate that category well."),
-                  tags$li(strong("Black diamond: "), "the selected shoe. ",
-                          strong("Red open circles: "), "its Top 5 matches from Shoe Search. Both appear in every panel, so you can compare the selected shoe with each category."),
-                  tags$li(strong("Why the Top 5 may not look closest here: "),
-                          "the search measures distance with all K PCs, but this map shows only 2 of them. Two shoes can overlap on these 2 axes and still differ on the others, or the reverse."),
-                  tags$li(strong("Overlap is not failure: "),
-                          "this map shows only 2 of the K PCs, so overlap here does not mean the search fails; the panel titles give the actual leave-one-out accuracy at the current K."),
-                  tags$li(
-                    strong("Axis options:"),
-                    tags$ul(
-                      tags$li(strong("Most variance: "),
-                              "PC1 and PC2, the PCs that capture the most overall pixel variation. Variation is not the same as category separation (for example, PC1 may mostly reflect overall brightness)."),
-                      tags$li(strong("Best category separation: "),
-                              "the 2 PCs whose category averages differ most compared with the spread within each category (ANOVA F-statistic).")
-                    )
-                  ),
-                  tags$li(strong("Interaction: "),
-                          "hover over a dot to see its ID and category. Drag to zoom into an area; double-click to zoom back out. Click a legend item to hide it.")
-                )
-              ),
-              plotlyOutput("pca_step3", height = "650px"),
-              checkboxInput("show_3d", "Also show a 3D map (adds the next-best PC as a third axis)", FALSE),
-              conditionalPanel(
-                "input.show_3d",
-                p(class = "shoe-caption",
-                  "Same shoes and markers as above, all categories together. Drag to rotate, scroll to zoom."),
-                plotlyOutput("pca_step3_3d", height = "500px")
-              ),
-              hr(),
-              h5("Category Separation Strength (PC1–PC10)"),
-              p(class = "shoe-caption",
-                "Highlighted bars are the 2 PCs plotted in the map above."),
-              plotOutput("pc_disc_plot", height = "320px"),
-              p(class = "shoe-caption",
-                strong("Why only PC1–PC10? "),
-                "These are the 10 eigenshoes drawn in Step 4, so you can look up what each selected PC looks like. ",
-                "Later PCs mostly describe fine details, and beyond the first few PCs the separation values are small and similar to one another.")
-            ),
-            card(
-              card_header("Step 4 | First 10 eigenshoes"),
-              p("Principal component loadings drawn as 64 x 64 images, with their individual explained variance."),
-              div(
-                class = "pca-color-legend",
-                div(span(class = "pca-swatch", style = "background:#C64342;"),
-                    strong("Red (positive weight): "),
-                    "a shoe with a high score on this PC is brighter than the average shoe in these pixels."),
-                div(span(class = "pca-swatch", style = "background:#245A9C;"),
-                    strong("Blue (negative weight): "),
-                    "a shoe with a high score on this PC is darker than the average shoe in these pixels."),
-                div(span(class = "pca-swatch", style = "background:#FFFFFF;"),
-                    strong("White (near zero): "),
-                    "these pixels barely affect this PC.")
-              ),
-              p(class = "shoe-caption",
-                "For a negative score the effect is reversed. The sign of a PC is arbitrary: what matters is that red and blue regions change in opposite directions, so each eigenshoe describes a contrast between them. Stronger colors mean a larger influence."),
-              plotOutput("pca_step4", height = "440px")
-            ),
-            card(
-              card_header("Step 5 | Query scores"),
-              p("The first K PCA coordinates used to calculate nearest-neighbor distances. These K numbers are all that Shoe Search knows about the selected shoe."),
-              tags$details(
-                class = "d1-method-details",
-                tags$summary("How to read this chart"),
-                tags$ul(
-                  tags$li(strong("Score (number next to each bar): "),
-                          "how strongly the eigenshoe pattern of that PC (Step 4) appears in this shoe. It measures how well the difference image in Step 2 lines up with that pattern. A score near 0 means the pattern barely matters for this shoe."),
-                  tags$li(strong("Bar color = sign of the score: "),
-                          "red (positive) means the red areas of that eigenshoe are brighter and the blue areas darker than average; blue (negative) means the reverse."),
-                  tags$li(strong("Bar length = catalogue percentile: "),
-                          "raw scores are not comparable across PCs (PC1 scores spread much wider than later PCs), so each score is compared with the catalogue. The centre line is 50% (a typical shoe); a bar reaching 95% means this shoe's score is higher than or equal to that of 95% of catalogue shoes on that PC.")
-                )
-              ),
-              checkboxInput("score_show_all", "Show all K PCs (default: first 10)", FALSE),
-              plotOutput("pca_step5_plot", height = "auto"),
-              tags$details(
-                class = "d1-method-details",
-                tags$summary("Show the exact values as a table"),
-                div(style = "overflow-x: auto;", tableOutput("pca_step5_table"))
-              )
-            ),
-            card(
-              card_header("Step 6 | Reconstruct using different K values"),
-              p("Compare the same photo reconstructed using different numbers of components."),
-              plotOutput("pca_step6", height = "300px")
-            ),
-            card(
-              card_header("Step 7 | Choosing K: picture quality vs. classification accuracy"),
-              p("There are two ways to judge K. ",
-                strong("Picture quality"), " (left): how much of the pixel variation the first K PCs keep. ",
-                strong("Classification accuracy"), " (right): how often the 5 nearest neighbors guess a shoe's category correctly. ",
-                "A larger K always keeps more variation, but later PCs mostly add fine details, so accuracy can stop improving or even drop."),
-              p("Each catalogue shoe is classified by its 5 nearest neighbors (leaving the shoe itself out) for every K from 1 to ", K_MAX, ". ",
-                "This is computed once in advance and saved, because it takes a while."),
-              layout_columns(
-                col_widths = c(6, 6),
-                plotOutput("var_plot", height = "400px"),
-                plotOutput("acc_plot", height = "400px")
-              ),
-              textOutput("acc_text"),
-              uiOutput("k_compare")
             )
           )
         )
@@ -829,97 +876,95 @@ server <- function(input, output, session) {
   })
 
   # --- Step 3: score maps ---
-  # Top 3 PCs for the chosen option: the 2D panels use the first two,
-  # the optional 3D map uses all three.
-  map_pcs <- reactive(top_pcs(input$score_map_mode, 3))
-
-  # Everything the 2D and 3D maps need
-  map_points <- reactive({
-    pcs <- map_pcs()
-    list(
-      coords = pca_data$scores[, pcs, drop = FALSE],                  # all catalogue shoes
-      query = pca_data$scores[query_data()$row, pcs],                 # selected shoe
-      top5 = match(shoe_search()$top5$ID, shoes_meta$id),             # rows of the Top 5
-      labels = sprintf("PC%d (%.1f%%)", pcs, pca_data$var_explained[pcs])
-    )
-  })
-
+  # The 2 PCs a panel uses: PC1 & PC2 for every category, or that category's top 2 by |t|
+  panel_pcs <- function(cat_name) {
+    if (input$score_map_mode == "variance") c(1L, 2L) else best_t_pcs[, cat_name]
+  }
+  
   output$pc_disc_text <- renderText({
-    pcs <- map_pcs()
-    basis <- if (input$score_map_mode == "variance") {
-      "highest overall pixel variance"
+    if (input$score_map_mode == "variance") {
+      "Every panel plots PC1 (x-axis) and PC2 (y-axis), the PCs with the highest overall pixel variance."
     } else {
-      "highest ANOVA F-statistic across all categories"
+      pairs <- sapply(category_levels, function(cat_name) {
+        sprintf("%s: PC%d & PC%d", cat_name, best_t_pcs[1, cat_name], best_t_pcs[2, cat_name])
+      })
+      paste0("Each panel uses its own top 2 PCs by |t| (", paste(pairs, collapse = "; "),
+             "), so the axes differ between panels.")
     }
-    sprintf("Plotting PC%d (x-axis) and PC%d (y-axis): %s. The optional 3D map adds PC%d.",
-            pcs[1], pcs[2], basis, pcs[3])
   })
-
+  
   # 2D map: one panel per category (that category colored, all others gray)
   output$pca_step3 <- renderPlotly({
-    m <- map_points()
-
+    top5 <- match(shoe_search()$top5$ID, shoes_meta$id)   # rows of the Top 5
+    query_row <- query_data()$row                          # row of the selected shoe
+    
     panels <- lapply(seq_along(category_levels), function(i) {
       cat_name <- category_levels[i]
+      pcs <- panel_pcs(cat_name)
+      xy <- pca_data$scores[, pcs]                         # all shoes on this panel's 2 PCs
       is_cat <- shoes_meta$category == cat_name
-      first <- i == 1   # show the shared legend entries only once
-
+      first <- i == 1                                      # show shared legend entries once
+      title <- sprintf("<b>%s</b>: %.0f%% correct at K = %d",
+                       cat_name, 100 * loo_result$by_cat[input$K, cat_name], input$K)
+      
       plot_ly() %>%
-        add_markers(x = m$coords[!is_cat, 1], y = m$coords[!is_cat, 2],
+        add_markers(x = xy[!is_cat, 1], y = xy[!is_cat, 2],
                     name = "Other categories", legendgroup = "other", showlegend = first,
                     marker = list(color = "#D5DBDF", size = 4),
                     text = shoe_hover[!is_cat], hoverinfo = "text") %>%
-        add_markers(x = m$coords[is_cat, 1], y = m$coords[is_cat, 2],
+        add_markers(x = xy[is_cat, 1], y = xy[is_cat, 2],
                     name = cat_name,
                     marker = list(color = category_colors[[cat_name]], size = 5, opacity = 0.8),
                     text = shoe_hover[is_cat], hoverinfo = "text") %>%
-        add_markers(x = m$coords[m$top5, 1], y = m$coords[m$top5, 2],
+        add_markers(x = xy[top5, 1], y = xy[top5, 2],
                     name = "Top 5 matches", legendgroup = "top5", showlegend = first,
                     marker = list(color = "#E74C3C", size = 11, symbol = "circle-open",
                                   line = list(width = 2)),
-                    text = paste0("Match #", seq_len(NEIGHBORS), "<br>", shoe_hover[m$top5]),
+                    text = paste0("Match #", seq_len(NEIGHBORS), "<br>", shoe_hover[top5]),
                     hoverinfo = "text") %>%
-        add_markers(x = m$query[1], y = m$query[2],
+        add_markers(x = xy[query_row, 1], y = xy[query_row, 2],
                     name = "Selected photo", legendgroup = "selected", showlegend = first,
                     marker = list(color = "black", size = 12, symbol = "diamond",
                                   line = list(color = "#FFD43B", width = 2)),
                     text = paste("Selected ID:", query_data()$id), hoverinfo = "text") %>%
         layout(
-          xaxis = list(title = m$labels[1]),
-          yaxis = list(title = m$labels[2]),
-          annotations = list(text = sprintf("<b>%s</b>: %.0f%% correct at K = %d",
-                                            cat_name, 100 * loo_result$by_cat[input$K, cat_name], input$K),
-                             x = 0.5, y = 1, xref = "paper", yref = "paper",
+          xaxis = list(title = sprintf("PC%d (%.1f%%)", pcs[1], pca_data$var_explained[pcs[1]])),
+          yaxis = list(title = sprintf("PC%d (%.1f%%)", pcs[2], pca_data$var_explained[pcs[2]])),
+          annotations = list(text = title, x = 0.5, y = 1, xref = "paper", yref = "paper",
                              xanchor = "center", yanchor = "bottom", showarrow = FALSE)
         )
     })
-
+    
     subplot(panels, nrows = ceiling(length(panels) / 2),
-            shareX = TRUE, shareY = TRUE, titleX = TRUE, titleY = TRUE, margin = 0.06) %>%
-      layout(legend = list(orientation = "h", y = -0.12)) %>%
+            titleX = TRUE, titleY = TRUE, margin = c(0.05, 0.05, 0.09, 0.09)) %>%
+      layout(legend = list(orientation = "h", y = -0.1)) %>%
       config(displaylogo = FALSE)
   })
-
-  # Optional 3D map: all categories together on the top 3 PCs
+  
+  # Optional 3D map: all categories together on PC1-PC3
   output$pca_step3_3d <- renderPlotly({
-    m <- map_points()
+    xyz <- pca_data$scores[, 1:3]
+    top5 <- match(shoe_search()$top5$ID, shoes_meta$id)
+    query_row <- query_data()$row
+    labels <- sprintf("PC%d (%.1f%%)", 1:3, pca_data$var_explained[1:3])
+    
     p <- plot_ly()
     for (cat_name in category_levels) {
       idx <- which(shoes_meta$category == cat_name)
       p <- p %>%
-        add_trace(x = m$coords[idx, 1], y = m$coords[idx, 2], z = m$coords[idx, 3],
+        add_trace(x = xyz[idx, 1], y = xyz[idx, 2], z = xyz[idx, 3],
                   type = "scatter3d", mode = "markers", name = cat_name,
                   marker = list(size = 3, opacity = 0.7, color = category_colors[[cat_name]]),
                   text = shoe_hover[idx], hoverinfo = "text")
     }
     p %>%
-      add_trace(x = m$coords[m$top5, 1], y = m$coords[m$top5, 2], z = m$coords[m$top5, 3],
+      add_trace(x = xyz[top5, 1], y = xyz[top5, 2], z = xyz[top5, 3],
                 type = "scatter3d", mode = "markers", name = "Top 5 matches",
                 marker = list(size = 6, color = "#E74C3C", symbol = "circle-open",
                               line = list(width = 3)),
-                text = paste0("Match #", seq_len(NEIGHBORS), "<br>", shoe_hover[m$top5]),
+                text = paste0("Match #", seq_len(NEIGHBORS), "<br>", shoe_hover[top5]),
                 hoverinfo = "text") %>%
-      add_trace(x = m$query[1], y = m$query[2], z = m$query[3],
+      add_trace(x = xyz[query_row, 1], y = xyz[query_row, 2], z = xyz[query_row, 3],
                 type = "scatter3d", mode = "markers", name = "Selected photo",
                 marker = list(size = 8, color = "black", symbol = "diamond",
                               line = list(color = "#FFD43B", width = 2)),
@@ -930,38 +975,44 @@ server <- function(input, output, session) {
         scene = list(
           aspectmode = "cube",
           camera = list(eye = list(x = 1.45, y = 1.45, z = 1.15)),
-          xaxis = list(title = m$labels[1]),
-          yaxis = list(title = m$labels[2]),
-          zaxis = list(title = m$labels[3])
+          xaxis = list(title = labels[1]),
+          yaxis = list(title = labels[2]),
+          zaxis = list(title = labels[3])
         )
       ) %>%
       config(displaylogo = FALSE)
   })
-
-  output$pc_disc_plot <- renderPlot({
-    plotted <- map_pcs()[1:2]
-
-    df <- data.frame(
-      PC = factor(paste0("PC", seq_len(DISC_PCS)), levels = paste0("PC", seq_len(DISC_PCS))),
-      Stat = as.numeric(pc_f_stats),
-      Active = seq_len(DISC_PCS) %in% plotted
-    )
-
-    ggplot2::ggplot(df, ggplot2::aes(x = PC, y = Stat, fill = Active)) +
-      ggplot2::geom_col(width = 0.7) +
-      ggplot2::scale_fill_manual(
-        values = c("TRUE" = "#18BC9C", "FALSE" = "#BDC3C7"),
-        labels = c("TRUE" = "Plotted in the map", "FALSE" = "Other PCs"),
-        name = NULL
-      ) +
-      ggplot2::labs(x = NULL, y = "ANOVA F-statistic (All Categories)") +
-      ggplot2::theme_minimal(base_size = 12) +
-      ggplot2::theme(
-        panel.grid.minor = ggplot2::element_blank(),
-        legend.position = "bottom"
-      )
+  
+  # F-statistic bars (all categories at once); hover shows the value
+  output$pc_f_plot <- renderPlotly({
+    pc_names <- paste0("PC", seq_len(DISC_PCS))
+    plot_ly(x = pc_names, y = as.numeric(pc_f_stats), type = "bar",
+            marker = list(color = "#2C3E50"),
+            hovertext = sprintf("%s<br>F = %.1f", pc_names, pc_f_stats), hoverinfo = "text") %>%
+      layout(xaxis = list(title = "", categoryorder = "array", categoryarray = pc_names),
+             yaxis = list(title = "ANOVA F-statistic")) %>%
+      config(displaylogo = FALSE)
   })
-
+  
+  # |t|-statistic bars, one panel per category; each category's top 2 PCs in green
+  output$pc_t_plot <- renderPlotly({
+    pc_names <- paste0("PC", seq_len(DISC_PCS))
+    panels <- lapply(category_levels, function(cat_name) {
+      t_vals <- as.numeric(pc_t_stats[, cat_name])
+      is_top2 <- seq_len(DISC_PCS) %in% best_t_pcs[, cat_name]
+      plot_ly(x = pc_names, y = t_vals, type = "bar", showlegend = FALSE,
+              marker = list(color = ifelse(is_top2, "#18BC9C", "#BDC3C7")),
+              hovertext = sprintf("%s vs. others<br>%s<br>|t| = %.1f", cat_name, pc_names, t_vals),
+              hoverinfo = "text") %>%
+        layout(xaxis = list(categoryorder = "array", categoryarray = pc_names),
+               annotations = list(text = paste0("<b>", cat_name, "</b>"),
+                                  x = 0.5, y = 1, xref = "paper", yref = "paper",
+                                  xanchor = "center", yanchor = "bottom", showarrow = FALSE))
+    })
+    subplot(panels, nrows = ceiling(length(panels) / 2), shareX = TRUE,
+            margin = c(0.04, 0.04, 0.08, 0.04)) %>%
+      config(displaylogo = FALSE)
+  })
   output$pca_step4 <- renderPlot({
     n_show <- min(10L, K_MAX)
     old <- par(mfrow = c(2, 5), mar = c(1, 1, 3, 1))
@@ -991,26 +1042,27 @@ server <- function(input, output, session) {
     if (isTRUE(input$score_show_all)) input$K else min(10L, input$K)
   })
 
-  output$pca_step5_plot <- renderPlot({
+  output$pca_step5_plot <- renderPlotly({
     df <- head(query_score_table(), step5_rows())
-    df$PC <- factor(df$PC, levels = rev(df$PC))            # PC1 at the top
     df$Sign <- ifelse(df$Score >= 0, "Positive score", "Negative score")
-
-    ggplot2::ggplot(df, ggplot2::aes(x = Percentile - 50, y = PC, fill = Sign)) +
-      ggplot2::geom_col(width = 0.7) +
-      ggplot2::geom_vline(xintercept = 0, colour = "grey40") +
-      ggplot2::geom_text(ggplot2::aes(label = sprintf("%.1f", Score),
-                                      hjust = ifelse(Percentile >= 50, -0.15, 1.15)),
-                         size = 4.5) +
-      ggplot2::scale_x_continuous(limits = c(-70, 70), breaks = seq(-50, 50, 25),
-                                  labels = function(x) paste0(x + 50, "%")) +
-      ggplot2::scale_fill_manual(values = c("Positive score" = "#C64342",
-                                            "Negative score" = "#245A9C"), name = NULL) +
-      ggplot2::labs(x = "Catalogue percentile (centre line = 50%)", y = NULL) +
-      ggplot2::theme_minimal(base_size = 15) +
-      ggplot2::theme(panel.grid.minor = ggplot2::element_blank(), legend.position = "bottom")
-  }, height = function() 100 + 30 * step5_rows())
-
+    
+    plot_ly(df, x = ~Percentile - 50, y = ~PC, color = ~Sign,
+            colors = c("Positive score" = "#C64342", "Negative score" = "#245A9C"),
+            type = "bar", orientation = "h",
+            text = ~sprintf("%.1f", Score), textposition = "outside",
+            hovertext = ~sprintf("%s<br>Score: %.2f<br>Catalogue percentile: %.0f%%",
+                                 PC, Score, Percentile),
+            hoverinfo = "text",
+            height = 120 + 28 * nrow(df)) %>%                   # taller when more PCs are shown
+      layout(
+        xaxis = list(title = "Catalogue percentile (centre line = 50%)", range = c(-70, 70),
+                     tickvals = seq(-50, 50, 25), ticktext = paste0(seq(0, 100, 25), "%"),
+                     zeroline = TRUE, zerolinecolor = "grey"),
+        yaxis = list(title = "", categoryorder = "array", categoryarray = rev(df$PC)),  # PC1 on top
+        legend = list(orientation = "h", y = -0.15)
+      ) %>%
+      config(displaylogo = FALSE)
+  })
   output$pca_step5_table <- renderTable({
     df <- query_score_table()
     wide <- rbind(                                   # 2 rows, one column per PC
