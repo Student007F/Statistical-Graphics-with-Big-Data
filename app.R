@@ -36,6 +36,11 @@ category_colors <- setNames(
   category_levels
 )
 
+# Colored pill for a category name (HTML), in the same color as the score maps
+cat_badge <- function(x) {
+  sprintf('<span class="cat-badge" style="background:%s;">%s</span>', category_colors[x], x)
+}
+
 # Hover text for every catalogue shoe (used in the score maps)
 shoe_hover <- paste0("ID: ", shoes_meta$id, "<br>Category: ", shoes_meta$category)
 
@@ -175,11 +180,13 @@ reconstruct_shoe <- function(vector, K) {
   as.numeric(pca_data$x_bar + V %*% q)
 }
 
-plot_shoe <- function(vector, title = "", signed = FALSE, bottom = "") {
+plot_shoe <- function(vector, title = "", signed = FALSE, bottom = "", title_col = "black",
+                      bound = NULL) {
   m <- matrix(as.numeric(vector), IMAGE_SIDE, IMAGE_SIDE)
   z <- t(m[IMAGE_SIDE:1L, , drop = FALSE])
   if (signed) {
-    bound <- max(abs(vector))
+    # bound fixes the color scale (to compare several images); default: this image's own range
+    if (is.null(bound)) bound <- max(abs(vector))
     if (!is.finite(bound) || bound == 0) bound <- 1
     pal <- grDevices::colorRampPalette(c("#245A9C", "#FFFFFF", "#C64342"))(201)
     lims <- c(-bound, bound)
@@ -192,7 +199,7 @@ plot_shoe <- function(vector, title = "", signed = FALSE, bottom = "") {
   image(
     seq_len(IMAGE_SIDE), seq_len(IMAGE_SIDE), z,
     col = pal, zlim = lims, axes = FALSE,
-    xlab = "", ylab = "", asp = 1, main = title, useRaster = TRUE
+    xlab = "", ylab = "", asp = 1, main = title, col.main = title_col, useRaster = TRUE
   )
   if (nzchar(bottom)) mtext(bottom, side = 1, line = 0.6, cex = 0.9)
 }
@@ -258,7 +265,12 @@ lyrics_plot_theme <- function() {
 # 3. USER INTERFACE ------------------------------------------
 ui <- page_navbar(
   title = "Chipmunk",
-  theme = bs_theme(version = 5, bootswatch = "flatly"),
+  theme = bs_theme(
+    version = 5, bootswatch = "flatly",
+    primary = "#2A9D8F", success = "#2A9D8F", danger = "#E76F51", info = "#457B9D",
+    base_font = font_collection("Segoe UI", "Roboto", "Helvetica Neue", "Arial", "sans-serif"),
+    heading_font = font_collection("Segoe UI", "Roboto", "Helvetica Neue", "Arial", "sans-serif")
+  ),
   fillable = FALSE,
   header = tags$head(tags$style(HTML("
     .shoe-caption { color: #576574; font-size: 0.93rem; }
@@ -307,6 +319,30 @@ ui <- page_navbar(
         max-height: calc(100vh - 2rem); overflow-y: auto;
       }
     }
+
+    /* Softer look: light page background, white rounded cards with a soft shadow */
+    body { background: #F4F7FA; }
+    .card {
+      border: none; border-radius: 14px;
+      box-shadow: 0 2px 10px rgba(38, 70, 83, 0.08);
+    }
+    .card-header {
+      background: #FFFFFF; font-weight: 650;
+      border-bottom: 1px solid #E6EEF2; border-left: 5px solid var(--bs-primary);
+      border-top-left-radius: 14px !important;
+    }
+    .bslib-sidebar-layout > .sidebar { background: #FFFFFF; }
+    .navbar .nav-link { color: rgba(255, 255, 255, 0.85) !important; }
+    .navbar .nav-link.active { color: #FFFFFF !important; font-weight: 700;
+                               border-bottom: 3px solid #FFFFFF; }
+    .bslib-value-box .value-box-title { font-size: 0.9rem; opacity: 0.9; }
+    .bslib-value-box .value-box-value { font-size: 1.8rem; }
+
+    /* Category badges in the same colors as the score maps */
+    .cat-badge {
+      display: inline-block; padding: 2px 10px; border-radius: 999px;
+      color: #FFFFFF; font-size: 0.85rem; font-weight: 600;
+    }
   "))),
 
   # TAB 1: PCA
@@ -324,6 +360,10 @@ ui <- page_navbar(
                        min = min(shoes_meta$id), max = max(shoes_meta$id), step = 1),
           sliderInput("K", "Number of Principal Components (K)",
                       min = 1, max = K_MAX, value = min(20L, K_MAX), step = 1),
+          actionButton("use_best_k", sprintf("Use best K (K = %d)", LOO_BEST_K),
+                       class = "btn-primary btn-sm"),
+          p(class = "shoe-caption", style = "margin-top: 6px;",
+            "Best K = the K with the highest leave-one-out accuracy (Explain PCA → Step 7)."),
           hr(),
           p(strong("Try a tied vote")),
           p(class = "shoe-caption",
@@ -343,6 +383,9 @@ ui <- page_navbar(
             "Shoe Search",
             card(
               card_header("Search Results and Prediction"),
+              div(class = "shoe-caption", style = "margin-bottom: 4px;",
+                  strong("Category colors: "),
+                  HTML(paste(cat_badge(category_levels), collapse = " "))),
               uiOutput("prediction"),
               hr(),
               layout_columns(
@@ -492,7 +535,7 @@ ui <- page_navbar(
                             )
                           ),
                           plotlyOutput("pca_step3", height = "720px"),
-                          checkboxInput("show_3d", "Also show a 3D map of PC1, PC2 and PC3", FALSE),
+                          checkboxInput("show_3d", "Also show a 3D map of PC1, PC2 and PC3", FALSE, width = "100%"),
                           conditionalPanel(
                             "input.show_3d",
                             p(class = "shoe-caption",
@@ -551,22 +594,67 @@ ui <- page_navbar(
               ),
               nav_panel("Step 5",
                         card(
-                          card_header("Step 5 | Query scores"),
-                          p("The first K PCA coordinates used to calculate nearest-neighbor distances. These K numbers are all that Shoe Search knows about the selected shoe."),
+                          card_header("Step 5 | This shoe's PC scores, next to each eigenshoe"),
+                          p("The first K PCA coordinates used to calculate nearest-neighbor distances. These K numbers are all that Shoe Search knows about the selected shoe. ",
+                            "Each row puts one PC's pattern (eigenshoe) next to how much of that pattern the selected shoe has."),
                           tags$details(
                             class = "d1-method-details",
-                            tags$summary("How to read this chart"),
+                            tags$summary("How to read each row"),
                             tags$ul(
-                              tags$li(strong("Score (number next to each bar): "),
-                                      "how strongly the eigenshoe pattern of that PC (Step 4) appears in this shoe. It measures how well the difference image in Step 2 lines up with that pattern. A score near 0 means the pattern barely matters for this shoe."),
-                              tags$li(strong("Bar color = sign of the score: "),
-                                      "red (positive) means the red areas of that eigenshoe are brighter and the blue areas darker than average; blue (negative) means the reverse."),
+                              tags$li(strong("Eigenshoe: "),
+                                      "the pattern of that PC, the same images as Step 4 (red and blue areas change in opposite directions)."),
+                              tags$li(strong("In this shoe = score × eigenshoe: "),
+                                      "what this PC adds to the average shoe to move it towards the selected shoe. ",
+                                      "All rows use the same color scale, so a strong image means this PC changes this shoe a lot, and a nearly white image means it barely matters. ",
+                                      "If the colors are flipped compared with the eigenshoe, the score is negative: the shoe has the opposite side of the pattern. ",
+                                      "Adding all these images to the average shoe gives the reconstruction in Step 6."),
+                              tags$li(strong("Score: "),
+                                      "how strongly the pattern appears in this shoe (red bar = positive, blue bar = negative)."),
                               tags$li(strong("Bar length = catalogue percentile: "),
-                                      "raw scores are not comparable across PCs (PC1 scores spread much wider than later PCs), so each score is compared with the catalogue. The centre line is 50% (a typical shoe); a bar reaching 95% means this shoe's score is higher than or equal to that of 95% of catalogue shoes on that PC.")
+                                      "it works like a percentile in an exam: it shows where this shoe's score ranks among all 2,000 catalogue shoes on that PC.",
+                                      tags$ul(
+                                        tags$li(strong("95%: "), "this shoe's score is higher than or equal to that of 95% of catalogue shoes, so the pattern is very strong in this shoe."),
+                                        tags$li(strong("50%: "), "right in the middle, like a typical shoe."),
+                                        tags$li(strong("5%: "), "almost every shoe scores higher, so the pattern is strong in the opposite direction.")
+                                      ),
+                                      strong("Why not just use the score? "),
+                                      "Each PC has a different range: PC1 scores spread over thousands, while later PCs have a much narrower range. A score of 500 can be ordinary on PC1 but huge on PC9. Percentiles put every PC on the same 0–100% scale, so the bars can be compared.")
                             )
                           ),
-                          checkboxInput("score_show_all", "Show all K PCs (default: first 10)", FALSE),
-                          plotlyOutput("pca_step5_plot", height = "auto"),
+                          checkboxInput("score_show_all", "Show all K PCs (default: first 10)", FALSE, width = "100%"),
+                          p(class = "shoe-caption",
+                            strong("Quick guide: "),
+                            "the centre line of each bar is a typical shoe (50%); the longer the bar, the more this shoe stands out on that PC. ",
+                            strong("Click a row"), " (PC1–PC10) to see its line-up of real shoes below."),
+                          plotOutput("pca_step5_pairs", height = "auto", click = "step5_click"),
+                          uiOutput("step5_example"),
+                          hr(),
+                          h5("Percentile as a line-up of real shoes"),
+                          p("Think of an exam ranking: line up all 2,000 catalogue shoes from the lowest to the highest score on one PC. ",
+                            "The selected shoe (orange frame) is placed where it stands in that line, next to 5 reference shoes from fixed points of the line (5%, 25%, 50%, 75%, 95%)."),
+                          selectInput("lineup_pc", "PC to line up", selected = "PC1",
+                                      choices = paste0("PC", seq_len(min(10L, K_MAX))), width = "100%"),
+                          actionButton("lineup_jump", "Jump to the PC where this shoe stands out most",
+                                       class = "btn-outline-primary btn-sm"),
+                          plotOutput("pca_step5_lineup", height = "270px"),
+                          uiOutput("lineup_note"),
+                          tags$details(
+                            class = "d1-method-details",
+                            tags$summary("How to read the line-up"),
+                            tags$ul(
+                              tags$li(strong("Reference shoes (5%, 25%, 50%, 75%, 95%): "),
+                                      "they work like marks on a ruler. They show what a low, typical and high score on this PC looks like, ",
+                                      "so you can see where the selected shoe falls between them. Reading them from left to right shows what this PC pattern changes in a shoe."),
+                              tags$li(strong("Category under each ID: "),
+                                      "if one end of the line is mostly one category (for example, boots on the right), this PC helps separate that category, ",
+                                      "which matches the |t| bars in Step 3. Each reference point is a single shoe, so treat it as an example, not a rule."),
+                              tags$li(strong("Very high or very low: "),
+                                      "a shoe at 97% has a lot of this PC's pattern; a shoe at 3% has the opposite pattern just as strongly. ",
+                                      "Both are equally unusual, because the direction (+/-) of a PC is arbitrary (see Step 4)."),
+                              tags$li(strong("Jump button: "),
+                                      "moves to the PC (among PC1-PC10) where this shoe stands out most, meaning its percentile is furthest from 50%, either very high or very low.")
+                            )
+                          ),
                           tags$details(
                             class = "d1-method-details",
                             tags$summary("Show the exact values as a table"),
@@ -577,8 +665,24 @@ ui <- page_navbar(
               nav_panel("Step 6",
                         card(
                           card_header("Step 6 | Reconstruct using different K values"),
-                          p("Compare the same photo reconstructed using different numbers of components."),
-                          plotOutput("pca_step6", height = "300px")
+                          p("The first image is the original photo; the others are the same photo rebuilt from only its first K PC scores. ",
+                            "The percentage under each image is how much of the catalogue's pixel variation those K PCs keep. ",
+                            "Move the K slider to add your own K (marked 'selected')."),
+                          plotOutput("pca_step6", height = "320px"),
+                          tags$details(
+                            class = "d1-method-details",
+                            tags$summary("How to read these images"),
+                            tags$ul(
+                              tags$li(strong("Small K (1, 5): "),
+                                      "only the rough outline survives, such as the overall shape and the light and dark areas. Many shoes look alike at this level."),
+                              tags$li(strong("Medium K (around the best K): "),
+                                      "the shoe type becomes recognisable (for example, ankle height or an open toe), which is what the search needs to tell categories apart."),
+                              tags$li(strong("Large K (50+): "),
+                                      "finer details come back, but they barely help classification (see Step 7)."),
+                              tags$li(strong("Best K: "),
+                                      "the K with the highest leave-one-out accuracy in Step 7. It keeps enough detail to recognise the shoe type without keeping details that do not help. Use the 'Use best K' button in the sidebar to switch to it.")
+                            )
+                          )
                         )
               ),
               nav_panel("Step 7",
@@ -788,18 +892,31 @@ server <- function(input, output, session) {
     find_similar_shoes(q$vector, input$K, exclude_id = q$id)
   })
 
+  # Result boxes: predicted / actual in their category colors, result in green or red
   output$prediction <- renderUI({
     res <- shoe_search()
     actual <- query_data()$actual
-    verdict <- if (tolower(res$prediction) == tolower(actual)) "Correct" else "Incorrect"
-    tagList(
-      p(strong("Predicted Category: "), res$prediction),
-      p(strong("Actual Category: "), actual),
-      p(strong("Result: "), verdict)
+    correct <- tolower(res$prediction) == tolower(actual)
+    layout_columns(
+      col_widths = c(3, 3, 3, 3), fill = FALSE,
+      value_box(title = "Predicted category", value = res$prediction,
+                theme = value_box_theme(bg = category_colors[[res$prediction]], fg = "#FFFFFF")),
+      value_box(title = "Actual category", value = actual,
+                theme = value_box_theme(bg = category_colors[[actual]], fg = "#FFFFFF")),
+      value_box(title = "Result", value = if (correct) "Correct" else "Incorrect",
+                theme = value_box_theme(bg = "#FFFFFF", fg = if (correct) "#2E9E5B" else "#D64545")),
+      value_box(title = "Nearest distance", value = sprintf("%.1f", res$top5$Distance[1]),
+                p(sprintf("ID %d at K = %d", res$best_id, input$K)),
+                theme = value_box_theme(bg = "#FFFFFF", fg = "#264653"))
     )
   })
 
-  output$top5 <- renderTable(shoe_search()$top5, striped = TRUE, bordered = TRUE, spacing = "s")
+  # Top 5 table with category badges (HTML is allowed in this table)
+  output$top5 <- renderTable({
+    top5 <- shoe_search()$top5
+    top5$Category <- cat_badge(top5$Category)
+    top5
+  }, striped = TRUE, bordered = TRUE, spacing = "s", sanitize.text.function = function(x) x)
 
   output$vote_breakdown <- renderUI({
     res <- shoe_search()
@@ -807,7 +924,7 @@ server <- function(input, output, session) {
     counts <- table(factor(cats, levels = unique(cats)))   # rank order of first appearance
     max_n <- max(counts)
     tied <- names(counts)[counts == max_n]
-    vote_text <- paste(sprintf("%s %d", names(counts), as.integer(counts)), collapse = " · ")
+    vote_text <- HTML(paste(sprintf("%s %d", cat_badge(names(counts)), as.integer(counts)), collapse = " &nbsp; "))
 
     explain <- if (length(tied) > 1L) {
       sprintf("Tie between %s (%d votes each). %s is chosen because its closest shoe is at rank #%d, ahead of the other tied categories.",
@@ -831,6 +948,7 @@ server <- function(input, output, session) {
   observeEvent(input$tie_43, load_tie_example(43))
   observeEvent(input$tie_575, load_tie_example(575))
   observeEvent(input$tie_2, load_tie_example(2))
+  observeEvent(input$use_best_k, updateSliderInput(session, "K", value = LOO_BEST_K))
 
   output$best_match <- renderPlot({
     id <- shoe_search()$best_id
@@ -1042,27 +1160,129 @@ server <- function(input, output, session) {
     if (isTRUE(input$score_show_all)) input$K else min(10L, input$K)
   })
 
-  output$pca_step5_plot <- renderPlotly({
+  # One row per PC: label | eigenshoe | score x eigenshoe (this shoe) | percentile bar
+  STEP5_ROW_PX <- 78                      # height of one row in pixels
+  STEP5_HEAD_PX <- 34                     # height of the column titles
+
+  output$pca_step5_pairs <- renderPlot({
     df <- head(query_score_table(), step5_rows())
-    df$Sign <- ifelse(df$Score >= 0, "Positive score", "Negative score")
-    
-    plot_ly(df, x = ~Percentile - 50, y = ~PC, color = ~Sign,
-            colors = c("Positive score" = "#C64342", "Negative score" = "#245A9C"),
-            type = "bar", orientation = "h",
-            text = ~sprintf("%.1f", Score), textposition = "outside",
-            hovertext = ~sprintf("%s<br>Score: %.2f<br>Catalogue percentile: %.0f%%",
-                                 PC, Score, Percentile),
-            hoverinfo = "text",
-            height = 120 + 28 * nrow(df)) %>%                   # taller when more PCs are shown
-      layout(
-        xaxis = list(title = "Catalogue percentile (centre line = 50%)", range = c(-70, 70),
-                     tickvals = seq(-50, 50, 25), ticktext = paste0(seq(0, 100, 25), "%"),
-                     zeroline = TRUE, zerolinecolor = "grey"),
-        yaxis = list(title = "", categoryorder = "array", categoryarray = rev(df$PC)),  # PC1 on top
-        legend = list(orientation = "h", y = -0.15)
-      ) %>%
-      config(displaylogo = FALSE)
+    n <- nrow(df)
+    # Common color scale for all "in this shoe" images, so their strength can be compared
+    effects <- lapply(seq_len(n), function(k) df$Score[k] * pca_data$loadings[, k])
+    eff_bound <- max(vapply(effects, function(e) max(abs(e)), numeric(1)))
+
+    graphics::layout(matrix(seq_len(4 * (n + 1)), ncol = 4, byrow = TRUE),
+           widths = c(0.7, 1, 1, 4.5), heights = c(STEP5_HEAD_PX, rep(STEP5_ROW_PX, n)))
+    old <- par(mar = c(0, 0, 0, 0))
+    on.exit({ par(old); graphics::layout(1) })
+
+    for (head in c("", "Eigenshoe", "In this shoe", "Catalogue percentile (centre = 50%)   |   score")) {
+      plot.new(); text(0.5, 0.35, head, font = 2, cex = 1.05)
+    }
+    for (k in seq_len(n)) {
+      plot.new()
+      text(0.5, 0.5, sprintf("PC%d\n(%.1f%%)", k, pca_data$var_explained[k]), cex = 1.05)
+      plot_shoe(pca_data$loadings[, k], signed = TRUE)
+      plot_shoe(effects[[k]], signed = TRUE, bound = eff_bound)
+
+      pct <- df$Percentile[k]
+      col <- if (df$Score[k] >= 0) "#C64342" else "#245A9C"
+      par(mar = c(1.2, 0.5, 1.2, 0.5))
+      plot(NA, xlim = c(0, 135), ylim = c(0, 1), axes = FALSE, xlab = "", ylab = "")
+      rect(0, 0.3, 100, 0.7, col = "#F1F4F6", border = NA)        # 0-100% track
+      rect(50, 0.3, pct, 0.7, col = col, border = NA)             # bar from 50% to this shoe
+      segments(50, 0.15, 50, 0.85, col = "grey40")                # typical shoe
+      text(104, 0.5, sprintf("%.0f%%   score %.0f", pct, df$Score[k]), adj = 0, cex = 1)
+    }
+  }, height = function() STEP5_HEAD_PX + STEP5_ROW_PX * step5_rows(), res = 96)
+
+  # Clicking a row (PC1-PC10) shows that PC in the line-up below
+  observeEvent(input$step5_click, {
+    y <- input$step5_click$coords_css$y
+    req(y)
+    k <- floor((y - STEP5_HEAD_PX) / STEP5_ROW_PX) + 1
+    if (k >= 1 && k <= min(10L, K_MAX, step5_rows())) {
+      updateSelectInput(session, "lineup_pc", selected = paste0("PC", k))
+    }
   })
+
+  # The PC (among PC1-PC10) where the selected shoe stands out most: percentile furthest from 50%
+  standout_pc <- reactive({
+    s <- head(query_score_table(), min(10L, K_MAX))
+    i <- which.max(abs(s$Percentile - 50))
+    list(pc = s$PC[i], pct = s$Percentile[i])
+  })
+
+  # Sentence under the paired rows
+  output$step5_example <- renderUI({
+    sp <- standout_pc()
+    compare <- if (sp$pct >= 50) {
+      sprintf("higher than or equal to the scores of %.0f%% of catalogue shoes (very high)", sp$pct)
+    } else {
+      sprintf("lower than the scores of %.0f%% of catalogue shoes (very low)", 100 - sp$pct)
+    }
+    p(class = "shoe-caption", strong("Stands out most: "),
+      sprintf("among PC1-PC%d, this shoe stands out most on %s. It is at the %.0f%% percentile, so its score is %s. ",
+              min(10L, K_MAX), sp$pc, sp$pct, compare),
+      "Very high and very low both count, because both are far from a typical shoe (50%).")
+  })
+
+  # Show that PC on the jump button, and jump to it when clicked
+  observe({
+    sp <- standout_pc()
+    updateActionButton(session, "lineup_jump",
+                       label = sprintf("Jump to %s, where this shoe stands out most (%.0f%%)", sp$pc, sp$pct))
+  })
+  observeEvent(input$lineup_jump, updateSelectInput(session, "lineup_pc", selected = standout_pc()$pc))
+
+  # A new shoe always starts the line-up at PC1
+  observeEvent(query_data()$id, updateSelectInput(session, "lineup_pc", selected = "PC1"),
+               ignoreInit = TRUE)
+
+  # Sentence under the line-up: where the selected shoe stands on the chosen PC
+  output$lineup_note <- renderUI({
+    req(input$lineup_pc)
+    k <- as.integer(sub("PC", "", input$lineup_pc))
+    pct <- query_score_table()$Percentile[k]
+    where <- if (pct >= 75) {
+      "towards the right (high) end of the line: it has a lot of this PC's pattern"
+    } else if (pct <= 25) {
+      "towards the left (low) end of the line: it has the opposite of this PC's pattern"
+    } else {
+      "in the middle part of the line: it is a fairly typical shoe on this PC"
+    }
+    p(class = "shoe-caption", strong(sprintf("ID %d on %s: ", query_data()$id, input$lineup_pc)),
+      sprintf("%.0f%% percentile, so this shoe sits %s.", pct, where))
+  })
+
+  # Line-up: catalogue shoes at 5/25/50/75/95% on one PC, plus the selected shoe
+  output$pca_step5_lineup <- renderPlot({
+    req(input$lineup_pc)
+    k <- as.integer(sub("PC", "", input$lineup_pc))
+    s <- pca_data$scores[, k]                        # every catalogue shoe's score on PC k
+    n <- length(s)
+    pct_of <- function(row) 100 * mean(s <= s[row])  # catalogue percentile of one shoe
+
+    ref_rows <- order(s)[pmax(1L, ceiling(c(5, 25, 50, 75, 95) / 100 * n))]
+    q_row <- query_data()$row
+    rows <- c(ref_rows, q_row)
+    is_query <- c(rep(FALSE, length(ref_rows)), TRUE)
+    ord <- order(s[rows])                            # left = lowest score, right = highest
+    rows <- rows[ord]; is_query <- is_query[ord]
+
+    old <- par(mfrow = c(1, length(rows)), mar = c(1, 1, 3, 1))
+    on.exit(par(old))
+    for (j in seq_along(rows)) {
+      title <- if (is_query[j]) {
+        sprintf("This shoe: %.0f%%\nID %d \u00b7 %s", pct_of(rows[j]), shoes_meta$id[rows[j]], shoes_meta$category[rows[j]])
+      } else {
+        sprintf("%.0f%%\nID %d \u00b7 %s", pct_of(rows[j]), shoes_meta$id[rows[j]], shoes_meta$category[rows[j]])
+      }
+      plot_shoe(pca_data$X[rows[j], ], title, bottom = sprintf("score %.0f", s[rows[j]]))
+      if (is_query[j]) box(which = "figure", col = "#E76F51", lwd = 5)
+    }
+  }, res = 110)
+  
   output$pca_step5_table <- renderTable({
     df <- query_score_table()
     wide <- rbind(                                   # 2 rows, one column per PC
@@ -1074,14 +1294,23 @@ server <- function(input, output, session) {
   }, rownames = TRUE, striped = TRUE, spacing = "s")
 
   output$pca_step6 <- renderPlot({
-    ks <- sort(unique(c(1L, 5L, 20L, min(50L, K_MAX), input$K)))
+    cum <- cumsum(pca_data$var_explained)
+    ks <- sort(unique(c(1L, 5L, LOO_BEST_K, min(50L, K_MAX), input$K)))
     ks <- ks[ks <= K_MAX]
-    old <- par(mfrow = c(1, length(ks)), mar = c(1, 1, 3, 1))
+    old <- par(mfrow = c(1, length(ks) + 1), mar = c(1, 1, 3, 1))   # +1 for the original photo
     on.exit(par(old))
+    
+    # First panel: the selected shoe itself, for comparison
+    plot_shoe(query_data()$vector,
+              paste0("Original\n(ID ", query_data()$id, ")"),
+              bottom = "all 4,096 pixels")
+    
     for (k in ks) {
+      lab <- c(if (k == LOO_BEST_K) "best K", if (k == input$K) "selected")
       plot_shoe(
         reconstruct_shoe(query_data()$vector, k),
-        paste0("K = ", k, if (k == input$K) "\n(selected)" else "")
+        paste0("K = ", k, if (length(lab)) paste0("\n(", paste(lab, collapse = ", "), ")") else ""),
+        bottom = sprintf("%.0f%% variance", cum[k])
       )
     }
   })
