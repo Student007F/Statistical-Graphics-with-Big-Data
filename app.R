@@ -624,37 +624,9 @@ ui <- page_navbar(
                           checkboxInput("score_show_all", "Show all K PCs (default: first 10)", FALSE, width = "100%"),
                           p(class = "shoe-caption",
                             strong("Quick guide: "),
-                            "the centre line of each bar is a typical shoe (50%); the longer the bar, the more this shoe stands out on that PC. ",
-                            strong("Click a row"), " (PC1–PC10) to see its line-up of real shoes below."),
-                          plotOutput("pca_step5_pairs", height = "auto", click = "step5_click"),
+                            "the centre line of each bar is a typical shoe (50%); the longer the bar, the more this shoe stands out on that PC."),
+                          plotOutput("pca_step5_pairs", height = "auto"),
                           uiOutput("step5_example"),
-                          hr(),
-                          h5("Percentile as a line-up of real shoes"),
-                          p("Think of an exam ranking: line up all 2,000 catalogue shoes from the lowest to the highest score on one PC. ",
-                            "The selected shoe (orange frame) is placed where it stands in that line, next to 5 reference shoes from fixed points of the line (5%, 25%, 50%, 75%, 95%)."),
-                          selectInput("lineup_pc", "PC to line up", selected = "PC1",
-                                      choices = paste0("PC", seq_len(min(10L, K_MAX))), width = "100%"),
-                          actionButton("lineup_jump", "Jump to the PC where this shoe stands out most",
-                                       class = "btn-outline-primary btn-sm"),
-                          plotOutput("pca_step5_lineup", height = "270px"),
-                          uiOutput("lineup_note"),
-                          tags$details(
-                            class = "d1-method-details",
-                            tags$summary("How to read the line-up"),
-                            tags$ul(
-                              tags$li(strong("Reference shoes (5%, 25%, 50%, 75%, 95%): "),
-                                      "they work like marks on a ruler. They show what a low, typical and high score on this PC looks like, ",
-                                      "so you can see where the selected shoe falls between them. Reading them from left to right shows what this PC pattern changes in a shoe."),
-                              tags$li(strong("Category under each ID: "),
-                                      "if one end of the line is mostly one category (for example, boots on the right), this PC helps separate that category, ",
-                                      "which matches the |t| bars in Step 3. Each reference point is a single shoe, so treat it as an example, not a rule."),
-                              tags$li(strong("Very high or very low: "),
-                                      "a shoe at 97% has a lot of this PC's pattern; a shoe at 3% has the opposite pattern just as strongly. ",
-                                      "Both are equally unusual, because the direction (+/-) of a PC is arbitrary (see Step 4)."),
-                              tags$li(strong("Jump button: "),
-                                      "moves to the PC (among PC1-PC10) where this shoe stands out most, meaning its percentile is furthest from 50%, either very high or very low.")
-                            )
-                          ),
                           tags$details(
                             class = "d1-method-details",
                             tags$summary("Show the exact values as a table"),
@@ -1196,16 +1168,6 @@ server <- function(input, output, session) {
     }
   }, height = function() STEP5_HEAD_PX + STEP5_ROW_PX * step5_rows(), res = 96)
 
-  # Clicking a row (PC1-PC10) shows that PC in the line-up below
-  observeEvent(input$step5_click, {
-    y <- input$step5_click$coords_css$y
-    req(y)
-    k <- floor((y - STEP5_HEAD_PX) / STEP5_ROW_PX) + 1
-    if (k >= 1 && k <= min(10L, K_MAX, step5_rows())) {
-      updateSelectInput(session, "lineup_pc", selected = paste0("PC", k))
-    }
-  })
-
   # The PC (among PC1-PC10) where the selected shoe stands out most: percentile furthest from 50%
   standout_pc <- reactive({
     s <- head(query_score_table(), min(10L, K_MAX))
@@ -1227,62 +1189,6 @@ server <- function(input, output, session) {
       "Very high and very low both count, because both are far from a typical shoe (50%).")
   })
 
-  # Show that PC on the jump button, and jump to it when clicked
-  observe({
-    sp <- standout_pc()
-    updateActionButton(session, "lineup_jump",
-                       label = sprintf("Jump to %s, where this shoe stands out most (%.0f%%)", sp$pc, sp$pct))
-  })
-  observeEvent(input$lineup_jump, updateSelectInput(session, "lineup_pc", selected = standout_pc()$pc))
-
-  # A new shoe always starts the line-up at PC1
-  observeEvent(query_data()$id, updateSelectInput(session, "lineup_pc", selected = "PC1"),
-               ignoreInit = TRUE)
-
-  # Sentence under the line-up: where the selected shoe stands on the chosen PC
-  output$lineup_note <- renderUI({
-    req(input$lineup_pc)
-    k <- as.integer(sub("PC", "", input$lineup_pc))
-    pct <- query_score_table()$Percentile[k]
-    where <- if (pct >= 75) {
-      "towards the right (high) end of the line: it has a lot of this PC's pattern"
-    } else if (pct <= 25) {
-      "towards the left (low) end of the line: it has the opposite of this PC's pattern"
-    } else {
-      "in the middle part of the line: it is a fairly typical shoe on this PC"
-    }
-    p(class = "shoe-caption", strong(sprintf("ID %d on %s: ", query_data()$id, input$lineup_pc)),
-      sprintf("%.0f%% percentile, so this shoe sits %s.", pct, where))
-  })
-
-  # Line-up: catalogue shoes at 5/25/50/75/95% on one PC, plus the selected shoe
-  output$pca_step5_lineup <- renderPlot({
-    req(input$lineup_pc)
-    k <- as.integer(sub("PC", "", input$lineup_pc))
-    s <- pca_data$scores[, k]                        # every catalogue shoe's score on PC k
-    n <- length(s)
-    pct_of <- function(row) 100 * mean(s <= s[row])  # catalogue percentile of one shoe
-
-    ref_rows <- order(s)[pmax(1L, ceiling(c(5, 25, 50, 75, 95) / 100 * n))]
-    q_row <- query_data()$row
-    rows <- c(ref_rows, q_row)
-    is_query <- c(rep(FALSE, length(ref_rows)), TRUE)
-    ord <- order(s[rows])                            # left = lowest score, right = highest
-    rows <- rows[ord]; is_query <- is_query[ord]
-
-    old <- par(mfrow = c(1, length(rows)), mar = c(1, 1, 3, 1))
-    on.exit(par(old))
-    for (j in seq_along(rows)) {
-      title <- if (is_query[j]) {
-        sprintf("This shoe: %.0f%%\nID %d \u00b7 %s", pct_of(rows[j]), shoes_meta$id[rows[j]], shoes_meta$category[rows[j]])
-      } else {
-        sprintf("%.0f%%\nID %d \u00b7 %s", pct_of(rows[j]), shoes_meta$id[rows[j]], shoes_meta$category[rows[j]])
-      }
-      plot_shoe(pca_data$X[rows[j], ], title, bottom = sprintf("score %.0f", s[rows[j]]))
-      if (is_query[j]) box(which = "figure", col = "#E76F51", lwd = 5)
-    }
-  }, res = 110)
-  
   output$pca_step5_table <- renderTable({
     df <- query_score_table()
     wide <- rbind(                                   # 2 rows, one column per PC
