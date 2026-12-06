@@ -59,15 +59,17 @@ PIXEL_COUNT = IMAGE_SIDE * IMAGE_SIDE
 NEIGHBORS = 5
 MAX_PCS = 100
 
-DATA_DIR = Path("data")
+BASE_DIR = Path(__file__).resolve().parent
+
+DATA_DIR = BASE_DIR / "data"
 CATALOGUE_DIR = DATA_DIR / "shoes"
 CATALOGUE_CSV = DATA_DIR / "shoes_meta.csv"
-CACHE_DIR = Path("generated") / "cache"
+CACHE_DIR = BASE_DIR / "generated" / "cache"
 PY_PCA_CACHE = CACHE_DIR / "pca_cache_py.npz"
 PY_LOO_CACHE = CACHE_DIR / "loo_cache_py.npz"
 PY_METHODS_CACHE = CACHE_DIR / "methods_cache_py.npz"
 ROUTES_FILE = DATA_DIR / "incheon_routes_monthly.csv"
-D1_DIR = Path("pre_final_final")
+D1_DIR = BASE_DIR / "pre_final_final"
 D1_PY_DIR = D1_DIR / "cache" / "results_py"
 
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
