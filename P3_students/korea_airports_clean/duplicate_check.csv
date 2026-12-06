@@ -1,0 +1,6 @@
+year,month,airline_icao,airport,direction,flight_type,transport_type,n
+2021,4,JJA,ICN,도착,부정기,여객,2
+2021,4,JJA,ICN,출발,부정기,여객,2
+2021,4,TWB,ICN,도착,부정기,여객,2
+2021,4,TWB,ICN,출발,부정기,여객,2
+2025,12,KAL,PUS,도착,정기,여객,2

@@ -1,0 +1,22 @@
+column,description
+year,Year of operation
+month,Month of operation
+airline_icao,Airline ICAO code
+airline_iata,Airline IATA code
+airline_name,Airline name
+international_domestic,International or domestic
+route_region,Destination route region
+country,Destination country
+airport,Destination airport code
+direction,Arrival or departure
+flight_type,Scheduled or unscheduled
+transport_type,Passenger or cargo
+flights,Number of flights
+paid_passengers,Paid passengers
+free_passengers,Free passengers
+transit_passengers,Transit passengers
+cargo_direct_kg,Direct air cargo in kg
+cargo_transferred_kg,Transferred cargo in kg
+mail_kg,Mail in kg
+baggage_kg,Baggage in kg
+source_file,Original source filename
