@@ -392,7 +392,12 @@ def shoe_row(items, per=(2.5, 2.9)):
 
 @st.cache_resource(show_spinner="Loading shoe catalogue and computing PCA ...")
 def load_pca():
-    meta = pd.read_csv(CATALOGUE_CSV)
+    meta = pd.read_csv(CATALOGUE_CSV, encoding="utf-8-sig")
+    meta.columns = [str(c).strip().lower() for c in meta.columns]
+    id_col = "id" if "id" in meta.columns else meta.columns[0]
+    cat_col = "category" if "category" in meta.columns else next(
+        (c for c in meta.columns if "cat" in c), meta.columns[1])
+    meta = meta.rename(columns={id_col: "id", cat_col: "category"})
     meta["id"] = meta["id"].astype(int)
     meta["category"] = meta["category"].astype(str).str.strip()
     ids = meta["id"].to_numpy()
