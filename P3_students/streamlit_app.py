@@ -37,16 +37,20 @@ NEIGHBORS = 5
 MAX_PCS = 100
 DISC_PCS = 10                                   # PCs used for the Welch t-tests
 
-DATA_DIR = Path("data")
+# All paths are relative to the folder that holds app.py (the R project folder),
+# so the app finds its data no matter where streamlit is started from.
+BASE = Path(__file__).resolve().parent
+DATA_DIR = BASE / "data"
 CATALOGUE_DIR = DATA_DIR / "shoes"
 CATALOGUE_CSV = DATA_DIR / "shoes_meta.csv"
-CACHE_DIR = Path("generated") / "cache"
+CACHE_DIR = BASE / "generated" / "cache"
 PCA_FILE = CACHE_DIR / "pca_cache.npz"
 LOO_FILE = CACHE_DIR / "loo_accuracy.npz"
 METHODS_FILE = CACHE_DIR / "methods_cache.npz"
 ROUTES_FILE = DATA_DIR / "incheon_routes_monthly.csv"
-D1_DIR = Path("pre_final_final")
+D1_DIR = BASE / "pre_final_final"
 D1_CACHE = D1_DIR / "cache" / "results_py"
+DISTANCE_IMG = BASE / "www" / "distance.jpg"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 # The R app colours categories with hcl.colors(n, palette = "Dark 3").
@@ -837,8 +841,8 @@ def render_shoe_search(P, K, cat_id):
               "Boots (first tied shoe is at rank 2; Slippers is closest but has only 1 vote)"]]))
         html_block("shoe-caption", "Illustrative examples. For real tied votes, click ID 26 or ID 43 "
                                    "under 'Try a tied vote' in the sidebar.")
-        if Path("www/distance.jpg").exists():
-            st.image("www/distance.jpg")
+        if DISTANCE_IMG.exists():
+            st.image(str(DISTANCE_IMG))
 
     st.divider()
     st.subheader("PCA Image Comparison")
