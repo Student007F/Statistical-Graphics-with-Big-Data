@@ -1,8 +1,7 @@
-﻿streamlit>=1.39.0
-numpy>=1.26.0
-pandas>=2.2.0
-scipy>=1.13.0
-plotly>=5.24.0
-matplotlib>=3.9.0
-Pillow>=10.4.0
-statsmodels>=0.14.0
+streamlit
+numpy
+pandas
+scipy
+matplotlib
+plotly
+pillow
